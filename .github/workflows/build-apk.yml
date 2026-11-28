@@ -17,85 +17,88 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # تحميل المشروع
       - name: Checkout project
         uses: actions/checkout@v4
 
-      # إعداد Java 17
-      - name: Set up JDK 17
+      - name: Set up Java 17
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      # إعداد Android SDK
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          cmdline-tools-version: latest
-
-      # قبول التراخيص
-      - name: Accept Android SDK licenses
+      # استخدام SDK المثبت مسبقاً على GitHub Runner
+      - name: Locate Android SDK
         run: |
-          yes | sdkmanager --licenses || true
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
 
-      # تثبيت الحزم بشكل منفصل
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+
+          if [ -z "$SDK" ]; then
+            SDK="/usr/local/lib/android/sdk"
+          fi
+
+          echo "SDK=$SDK" >> "$GITHUB_ENV"
+
+          echo "Searching for sdkmanager..."
+          find "$SDK" -name sdkmanager -type f
+
+      # العثور على sdkmanager دون استخدام setup-android
       - name: Install Android SDK packages
         run: |
-          sdkmanager --install "platform-tools"
-          sdkmanager --install "platforms;android-35"
-          sdkmanager --install "build-tools;35.0.0"
+          SDKMANAGER=$(find "$SDK" \
+            -name sdkmanager \
+            -type f | head -n 1)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found."
+            exit 1
+          fi
+
+          chmod +x "$SDKMANAGER"
+
+          yes | "$SDKMANAGER" --licenses || true
+
+          "$SDKMANAGER" --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
 
       # فحص ملفات المشروع
-      - name: Check project files
+      - name: Check project structure
         run: |
-          echo "Project root:"
+          echo "Repository contents:"
           ls -la
 
-          echo "Gradle files:"
-          find . -maxdepth 5 \
-            \( -name "settings.gradle" \
-            -o -name "settings.gradle.kts" \
-            -o -name "build.gradle" \
-            -o -name "build.gradle.kts" \
-            -o -name "gradlew" \
-            -o -name "gradle-wrapper.properties" \) -print
-
-      # التأكد من وجود Gradle Wrapper
-      - name: Check Gradle Wrapper
-        run: |
-          if [ ! -f "./gradlew" ]; then
+          if [ ! -f "gradlew" ]; then
             echo "ERROR: gradlew is missing."
             exit 1
           fi
 
-          if [ ! -f "./gradle/wrapper/gradle-wrapper.properties" ]; then
-            echo "ERROR: Gradle wrapper properties are missing."
+          if [ ! -f "gradle/wrapper/gradle-wrapper.properties" ]; then
+            echo "ERROR: Gradle wrapper is missing."
             exit 1
           fi
 
-          chmod +x ./gradlew
+          chmod +x gradlew
 
-      # بناء APK
-      - name: Build Debug APK
+      # بناء التطبيق
+      - name: Build APK
         run: |
           ./gradlew assembleDebug \
             --no-daemon \
             --stacktrace
 
-      # التحقق من APK
+      # التأكد من وجود APK
       - name: Verify APK
         run: |
           find . -type f \
             -path "*/build/outputs/apk/debug/*.apk"
 
-          if ! find . -type f \
-            -path "*/build/outputs/apk/debug/*.apk" | grep -q .; then
-            echo "ERROR: APK was not generated."
-            exit 1
-          fi
+          test -n "$(find . -type f \
+            -path "*/build/outputs/apk/debug/*.apk")"
 
-      # رفع APK
+      # رفع ملف APK
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
